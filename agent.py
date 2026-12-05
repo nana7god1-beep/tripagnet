@@ -12,9 +12,10 @@ from agentscope.message import Msg, TextBlock
 from agentscope.model import DashScopeChatModel, DeepSeekChatModel
 from agentscope.permission import PermissionBehavior, PermissionDecision
 from agentscope.tool import FunctionTool, Toolkit
+from pydantic import ValidationError
 
 from capacity import ProviderBusy, model_slots
-from context import Conversation
+from context import Conversation, InvalidTripField
 from models import Mode, Plan, TripRequest
 from observability import EventRecorder, TurnTrace
 from replan import change_request, plan_trip, resolve_place
@@ -23,14 +24,15 @@ from tools import ToolError, TravelTools, now
 PROMPT = """你是旅游助手，在界面选定的城市内规划。
 以当前版本为已确认的行程，以结构化草稿为待合并的用户条件。保留显式约束。
 新规划需要到离站的目的地当地日期与时刻、车站、人数、总预算、必去景点。
-缺条件时先用 remember_constraints 保存本轮已收集的字段，再集中追问必需项。相对日期参考当前当地日期。
+每次提供或修改行程条件都用 build_itinerary。它会保存已收集字段，并在条件齐全时直接排程；
+返回 missing 时追问列出的字段。仅当用户明确要求先记录时才传 在 changes 中设置 draft_only=true。相对日期参考当前当地日期。
 已预约的景点将名称映射为具体日期和入场时刻（visit_appointments），临时闭馆将名称映射为受影响日期列表（closures）。
-这些字段是用户确认的旅行事实，既有预约一律保留，只有用户明确取消预约才传 cancel_appointments。
+这些字段是用户确认的旅行事实，既有预约一律保留，只有用户明确取消预约才在 changes 中填 cancel_appointments。
 自然语言修改用 build_itinerary，只传用户明确改动的字段。金额用人民币分，时间用 ISO 本地 datetime。
 已订酒店仅在用户明确取消或更换时解除锁定。改人数或日期时只有用户给出新报价才传 hotel_total_fen。
 单独咨询交通时可以用 lookup_route；如果用户要修改整段行程，请调用 build_itinerary。
 用户问天气或雨天备选时用 lookup_weather。只报告已返回日期，预报是建议依据，调整既有预约须先问用户。
-可以用 search_places 查询候选；出现同名酒店请让用户确认地址。缺失数据与不可行分别解释。
+可以用 search_places 查询候选；出现同名酒店请让用户确认地址，将候选名称与地址分别写入 hotel_name 和 hotel_address。缺失数据与不可行分别解释。
 回应只引用工具给出的安排与冲突，路线和价格沿用工具的状态。没有新安排就说明原因，不自行添加地点或报价。
 """
 
@@ -103,25 +105,28 @@ async def _run_agent(message, tools, previous, history, model, conversation, tra
     attempts = 0
     permission = PermissionDecision(behavior=PermissionBehavior.ALLOW, message="使用行程工具")
 
-    def remember_constraints(changes: dict) -> dict:
+    def record_constraints(changes: dict) -> dict:
         """保存用户已明确给出的待规划字段，用于下一轮续聊。"""
         nonlocal state
         if changes.get("city", tools.city) != tools.city:
-            return {"error": "请先在侧栏选择目标城市"}
+            return {"error": "请先在侧栏选择目标城市", "invalid_fields": ["city"]}
         try:
             state = state.remember(changes)
-        except ValueError as exc:
-            return {"error": str(exc)}
+        except InvalidTripField as exc:
+            return {"error": str(exc), "invalid_fields": [exc.field]}
         return {"saved": sorted(state.draft)}
 
-    def build_itinerary(changes: dict, cancel_appointments: list[str] | None = None) -> dict:
-        """根据原行程与本轮输入生成候选，用路线、开放时间和预算规则独立校验。"""
+    def build_itinerary(changes: dict) -> dict:
+        """保存本轮条件。条件齐全时规划并校验行程，缺少条件时返回所需字段。draft_only 仅用于用户要求暂不规划。"""
         nonlocal plan, attempts
         if attempts >= 3:
             return {"error": "本轮已达到规划次数，请用户确认需要调整的条件"}
         attempts += 1
-        recorded = remember_constraints(changes)
-        if "error" in recorded:
+        changes = changes.copy()
+        draft_only = changes.pop("draft_only", False)
+        cancel_appointments = changes.pop("cancel_appointments", [])
+        recorded = record_constraints(changes)
+        if "error" in recorded or draft_only:
             return recorded
         patch = state.draft.copy()
         if previous:
@@ -137,12 +142,15 @@ async def _run_agent(message, tools, previous, history, model, conversation, tra
             required = ("arrival", "departure", "station_in", "station_out", "travelers", "budget_fen", "attractions")
             missing = [field for field in required if field not in patch]
             if missing:
-                return {"missing": missing, "message": "缺少确认字段，请继续询问用户"}
+                return {**recorded, "status": "need_input", "missing": missing}
         try:
             request = change_request(previous.request, patch) if previous else TripRequest.model_validate(
                 {"city": tools.city, **patch})
+        except ValidationError as exc:
+            return {"error": str(exc), "invalid_fields": [".".join(map(str, item["loc"])) or "__trip__"
+                                                        for item in exc.errors(include_input=False)]}
         except ValueError as exc:
-            return {"error": str(exc)}
+            return {"error": str(exc), "invalid_fields": ["__trip__"]}
         plan = plan_trip(request, tools, previous)
         return {
             "status": plan.status, "hotel": plan.hotel.name if plan.hotel else None,
@@ -154,17 +162,17 @@ async def _run_agent(message, tools, previous, history, model, conversation, tra
     def search_places(kind: Literal["hotel", "station", "attraction"], query: str) -> dict:
         """在当前城市查询候选地点，返回名称和地址以确认同名实体。"""
         try:
-            return {"places": [{"name": p.name, "address": p.address} for p in tools.search_places(kind, query)]}
+            places = [{"name": p.name, "address": p.address} for p in tools.search_places(kind, query)]
+            return {"places": places, **({"selected_fields": {"hotel_name": "name", "hotel_address": "address"}}
+                                         if kind == "hotel" else {})}
         except ToolError as exc:
             return {"status": exc.code, "error": str(exc)}
 
     def get_visit_rules(name: str) -> dict:
         """查询官方目录支持的馆区与入场截止规则。"""
         try:
-            candidates = tools.search_places("attraction", name)
-            if len(candidates) != 1:
-                return {"error": "请明确景点和馆区"}
-            return tools.get_visit_rules(candidates[0]).model_dump(mode="json")
+            place = resolve_place(tools, "attraction", name)
+            return tools.get_visit_rules(place).model_dump(mode="json")
         except ToolError as exc:
             return {"status": exc.code, "error": str(exc)}
 
@@ -199,8 +207,20 @@ async def _run_agent(message, tools, previous, history, model, conversation, tra
         return {"days": [day.model_dump(mode="json") for day in days],
                 "coverage": "仅覆盖返回的日期"}
 
-    toolset = Toolkit(tools=[FunctionTool(func, permission=permission, is_concurrency_safe=False)
-                            for func in (search_places, get_visit_rules, lookup_route, lookup_weather, remember_constraints, build_itinerary)])
+    patch_schema = TripRequest.model_json_schema()
+    patch_schema.pop("required", None)
+    patch_schema["properties"].update({
+        "draft_only": {"type": "boolean", "description": "用户明确要求仅记录时为 true"},
+        "cancel_appointments": {"type": "array", "items": {"type": "string"},
+                                "description": "用户明确取消预约的景点名称"},
+    })
+    build_schema = {"type": "object", "properties": {"changes": patch_schema},
+                    "required": ["changes"], "additionalProperties": False}
+    toolset = Toolkit(tools=[
+        FunctionTool(func, permission=permission, is_concurrency_safe=False,
+                     input_schema=build_schema if func is build_itinerary else None)
+        for func in (search_places, get_visit_rules, lookup_route, lookup_weather, build_itinerary)
+    ])
     agent = Agent(name="旅游助手", system_prompt=PROMPT, model=model or configured_model(),
                   toolkit=toolset, react_config=ReActConfig(max_iters=6))
     context = {

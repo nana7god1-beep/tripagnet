@@ -61,3 +61,30 @@ def test_amap_v5_transit_segments_supply_walking_and_fare(monkeypatch):
     monkeypatch.setattr(tools, "_request", stub)
     leg = tools.get_route(origin, dest, datetime(2026, 12, 7, 13, 5), "transit", less_walking=True)
     assert (leg.duration_min, leg.walking_m, leg.fare_fen) == (61, 400, 300)
+
+
+def test_curated_museum_resolves_verified_venue_instead_of_exhibit_or_parking(monkeypatch):
+    from replan import resolve_place
+
+    cases = [
+        ("杭州", "杭州西湖博物馆西博馆区", [
+            {"id": "museum", "location": "120.1,30.2", "name": "杭州西湖博物馆总馆", "address": "南山路89号"},
+            {"id": "parking", "location": "120.2,30.2", "name": "西湖博物馆停车场", "address": "南山路89号"},
+        ]),
+        ("上海", "上海博物馆东馆", [
+            {"id": "museum", "location": "121.1,31.2", "name": "上海博物馆(东馆)", "address": "世纪大道1952号(近地铁站)"},
+            {"id": "exhibit", "location": "121.2,31.2", "name": "上海博物馆东馆青铜馆", "address": "世纪大道1862号"},
+            {"id": "parking", "location": "121.3,31.2", "name": "上海博物馆东馆停车场", "address": "世纪大道1952号"},
+        ]),
+    ]
+    for city, name, response in cases:
+        tools = AmapTools("local-test", city)
+
+        def provider(path, **params):
+            assert "types" not in params
+            return {"pois": response}
+
+        monkeypatch.setattr(tools, "_request", provider)
+        place = resolve_place(tools, "attraction", name)
+        assert place.id == "museum"
+        assert tools.get_visit_rules(place).evidence.status == "official"

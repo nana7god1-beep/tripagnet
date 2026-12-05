@@ -50,7 +50,7 @@ def first_divergence(errors, called_tools, expected, trace_status):
     if trace_status != "completed":
         return "agent_or_provider"
     if ("tool" in errors or ("status" in errors and "build_itinerary" not in called_tools)
-            or (expected.get("draft") and not {"remember_constraints", "build_itinerary"}.intersection(called_tools))):
+            or (expected.get("draft") and "build_itinerary" not in called_tools)):
         return "tool_selection"
     if any(error.startswith(("draft.", "request.")) for error in errors) or "hotel_not_kept" in errors:
         return "context_or_fields"

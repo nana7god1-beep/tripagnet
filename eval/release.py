@@ -31,6 +31,7 @@ def run_bundle(output, *, live=False, quick=False):
     check("tests", ["pytest", "-q"])
     check("planner", ["eval.run", "--output", str(output / "planner.json")])
     check("load", ["eval.load"])
+    check("multi-city-load", ["eval.multi_city", "--output", str(output / "multi-city-load.json")])
 
     def dialogues(mode, flag, skip, selector):
         paths = [output / f"dialogue-{mode}-{context}.json" for context in ("recent", "draft-only")]

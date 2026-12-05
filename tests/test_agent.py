@@ -127,3 +127,18 @@ def test_agent_trace_connects_model_tool_result_and_plan(tmp_path):
     store = PlanStore(tmp_path)
     store.save_trace("demo", report)
     assert store.latest_trace("demo") == report
+
+
+def test_cancel_booking_uses_the_same_patch_as_other_trip_changes():
+    from eval.dialogue import DialogueReplay
+
+    name = "杭州西湖博物馆·西博馆区"
+    tools = FixtureTools()
+    request = TripRequest.demo(visit_appointments={name: "2026-12-07T15:00"},
+                              closures={name: ["2026-12-07"]})
+    previous = plan_trip(request, tools)
+    model = DialogueReplay(["build_itinerary", {"changes": {"cancel_appointments": [name]}}])
+    result = asyncio.run(run_agent("已取消预约，可以换日", tools, previous, model=model))
+    assert result.plan.status == "ready"
+    assert result.plan.request.visit_appointments == {}
+    assert result.plan.visits[0].day.isoformat() == "2026-12-09"

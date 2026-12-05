@@ -1,8 +1,14 @@
 """Persist the facts supplied by the traveler plus a small clarification window."""
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 from models import TripRequest
+
+
+class InvalidTripField(ValueError):
+    def __init__(self, field: str, message: str):
+        super().__init__(message)
+        self.field = field
 
 
 class Exchange(BaseModel):
@@ -20,9 +26,14 @@ class Conversation(BaseModel):
         for name, value in fields.items():
             field = TripRequest.model_fields.get(name)
             if field is None:
-                raise ValueError(f"无法识别行程字段 {name}")
+                raise InvalidTripField(name, f"无法识别行程字段 {name}")
             adapter = TypeAdapter(field.rebuild_annotation())
-            clean[name] = adapter.dump_python(adapter.validate_python(value), mode="json")
+            try:
+                checked = adapter.validate_python(value)
+            except ValidationError as exc:
+                field_message = exc.errors(include_input=False)[0]["msg"]
+                raise InvalidTripField(name, f"行程字段 {name} 无效：{field_message}") from None
+            clean[name] = adapter.dump_python(checked, mode="json")
         for name in ("visit_appointments", "closures"):
             if name in clean:
                 clean[name] = {**self.draft.get(name, {}), **clean[name]}

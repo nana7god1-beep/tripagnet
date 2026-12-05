@@ -15,6 +15,14 @@
       "status": "official",
       "reference": "https://www.westlakemuseum.com/",
       "observed_at": "2026-12-04T00:00:00"
+    },
+    "venue": {
+      "city": "杭州",
+      "aliases": [
+        "杭州西湖博物馆总馆",
+        "杭州西湖博物馆·西博馆区"
+      ],
+      "address": "南山路89号"
     }
   },
   "杭州南宋官窑博物馆": {
@@ -195,6 +203,14 @@
       "status": "official",
       "reference": "https://www.shanghaimuseum.net/mu/frontend/pg/service/visit-east",
       "observed_at": "2026-12-05T00:00:00"
+    },
+    "venue": {
+      "city": "上海",
+      "aliases": [
+        "上海博物馆(东馆)",
+        "上海博物馆东馆"
+      ],
+      "address": "世纪大道1952号"
     }
   }
 }

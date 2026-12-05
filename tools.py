@@ -1,12 +1,16 @@
 import json
+import os
+import re
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
+from ssl import SSLError
 from time import monotonic, perf_counter
+from unicodedata import normalize
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener, urlopen
 from zoneinfo import ZoneInfo
 
 from capacity import ProviderBusy, map_lookup
@@ -24,6 +28,10 @@ class ToolError(Exception):
     def __init__(self, code: str, message: str):
         super().__init__(message)
         self.code = code
+
+
+def place_label(value: str) -> str:
+    return re.sub(r"[\s·•・]+", "", normalize("NFKC", value)).casefold()
 
 
 def now():
@@ -143,7 +151,7 @@ class FixtureTools(TravelTools):
         ]
 
     def _search(self, kind, query):
-        return [self.places[key] for key in self.groups[kind] if query.split(" @ ", 1)[0] in self.places[key].name]
+        return [self.places[key] for key in self.groups[kind] if place_label(query.split(" @ ", 1)[0]) in place_label(self.places[key].name)]
 
     def _route(self, origin, dest, start, mode, less_walking):
         leg = self.routes.get(f"{origin.id}:{dest.id}") or self.routes.get(f"{dest.id}:{origin.id}")
@@ -159,10 +167,15 @@ class FixtureTools(TravelTools):
 
 
 class AmapTools(TravelTools):
-    def __init__(self, key: str, city="杭州"):
+    def __init__(self, key: str, city="杭州", *, lookup=None):
         super().__init__(city)
         self.key = key
         self._account = sha256(key.encode()).digest()
+        self._lookup = map_lookup if lookup is None else lookup
+        network = os.getenv("AMAP_NETWORK", "system")
+        if network not in {"system", "direct"}:
+            raise ValueError("AMAP_NETWORK 只接受 system 或 direct")
+        self._open = build_opener(ProxyHandler({})).open if network == "direct" else urlopen
         self.begin_turn()
 
     def begin_turn(self):
@@ -181,7 +194,7 @@ class AmapTools(TravelTools):
         key = (self._account, api_version, path, tuple(sorted(params.items())))
         ttl = 90 if path.startswith("direction/") else 600
         try:
-            return map_lookup.get(key, ttl, lambda: self._fetch(path, api_version, **params))
+            return self._lookup.get(key, ttl, lambda: self._fetch(path, api_version, **params))
         except ProviderBusy as exc:
             raise ToolError("busy", str(exc)) from None
         except ToolError as exc:
@@ -196,7 +209,7 @@ class AmapTools(TravelTools):
                 remaining = self._deadline - monotonic()
                 if remaining <= 0:
                     raise ToolError("timeout", "地图查询已达到本轮时间上限")
-                with urlopen(url, timeout=min(remaining, 5)) as response:
+                with self._open(url, timeout=min(remaining, 5)) as response:
                     result = json.load(response)
             except HTTPError as exc:
                 if exc.code == 429:
@@ -204,10 +217,15 @@ class AmapTools(TravelTools):
                 if attempt == 0 and exc.code >= 500:
                     continue
                 raise ToolError("upstream", f"高德 API HTTP {exc.code}") from None
-            except (TimeoutError, URLError):
+            except (TimeoutError, SSLError, URLError) as exc:
+                reason = exc.reason if isinstance(exc, URLError) else exc
+                if isinstance(reason, SSLError):
+                    raise ToolError("tls", "与高德的 TLS 连接失败，请检查网络或代理设置") from None
                 if attempt == 0:
                     continue
-                raise ToolError("timeout", "高德查询超时") from None
+                if isinstance(reason, TimeoutError):
+                    raise ToolError("timeout", "高德查询超时") from None
+                raise ToolError("connection", "与高德的网络连接失败") from None
             except (json.JSONDecodeError, UnicodeDecodeError):
                 raise ToolError("invalid_response", "地图服务返回了无法读取的响应") from None
             if not isinstance(result, dict):
@@ -237,26 +255,41 @@ class AmapTools(TravelTools):
         return days
 
     def _search(self, kind, query):
-        types = {"station": "150100|150200", "hotel": "100000", "attraction": "110000|140000"}
-        result = self._request("place/text", keywords=(query.split(" @ ", 1)[0].replace("·西博馆区", "") or f"{self.city}酒店"), types=types[kind],
-                               region=self.config.adcode, city_limit="true", page_size=5)
-        places = []
+        types = {"station": "150100|150200", "hotel": "100000", "attraction": "110000|140100"}
+        keyword = query.split(" @ ", 1)[0].strip()
+        params = {"keywords": keyword or f"{self.city}酒店", "region": self.config.adcode,
+                  "city_limit": "true", "page_size": 10}
+        venue, canonical = None, None
+        if kind == "attraction":
+            label = place_label(keyword)
+            for name, rule in self.rules.items():
+                if rule.venue and rule.venue.city == self.city and label in {
+                    place_label(alias) for alias in [name, *rule.venue.aliases]
+                }:
+                    venue, canonical = rule.venue, name
+                    break
+        if venue:
+            params["keywords"] = venue.aliases[0]
+            names = {place_label(alias) for alias in [canonical, *venue.aliases]}
+        else:
+            params["types"] = types[kind]
+
+        result = self._request("place/text", **params)
+        places = {}
         for row in result.get("pois", []):
             if not row.get("location") or not row.get("id"):
                 continue
+            name, address = str(row.get("name", "")), str(row.get("address") or "地址待确认")
+            if venue and (place_label(name) not in names or place_label(venue.address) not in place_label(address)):
+                continue
             lon, lat = map(float, row["location"].split(","))
-            name = row["name"]
-            if ("西湖博物馆" in query and "西博馆区" in query and "西湖博物馆" in name
-                    and ("西博馆区" in name or "南山路89" in str(row.get("address")))):
-                name = "杭州西湖博物馆·西博馆区"
-            if self.city == "上海" and query == self.config.attraction and "上海博物馆" in name:
-                if "东馆" in name or "世纪大道1952" in str(row.get("address")):
-                    name = self.config.attraction
-            places.append(Place(id=row["id"], name=name, address=str(row.get("address") or "地址待确认"),
-                                longitude=lon, latitude=lat, evidence=Evidence(
-                                    provider="高德 POI（GCJ-02）", status="queried",
-                                    reference=AMAP_POI, observed_at=now())))
-        return places
+            places[row["id"]] = Place(id=row["id"], name=canonical or name, address=address,
+                                      longitude=lon, latitude=lat, evidence=Evidence(
+                                          provider="高德 POI（GCJ-02）", status="queried",
+                                          reference=AMAP_POI, observed_at=now()))
+        if venue and not places:
+            raise ToolError("unverified_place", f"未能匹配 {canonical} 的馆体与官方地址，请核对地图结果")
+        return list(places.values())
 
     def _route(self, origin, dest, start, mode, less_walking):
         params = {label: f"{place.longitude:.6f},{place.latitude:.6f}"

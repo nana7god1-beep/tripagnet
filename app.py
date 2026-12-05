@@ -163,7 +163,8 @@ with st.sidebar.expander("行程表单", expanded=online):
         station_in = st.text_input("到达车站", form_request.station_in)
         station_out = st.text_input("返程车站", form_request.station_out)
         spots = st.text_input("必去景点，以逗号分隔", "，".join(form_request.attractions))
-        hotel = st.text_input("酒店名称，可加地址", form_request.hotel_name or "")
+        hotel = st.text_input("酒店名称", form_request.hotel_name or "")
+        hotel_address = st.text_input("酒店地址或商圈", form_request.hotel_address or "")
         lock = st.checkbox("酒店已订", value=form_request.hotel_locked)
         shown_quote = "" if form_request.hotel_total_fen is None else str(form_request.hotel_total_fen / 100)
         quote = st.text_input("本次住宿总价（元，可留空）", shown_quote)
@@ -189,7 +190,7 @@ with st.sidebar.expander("行程表单", expanded=online):
             changes = {"arrival": datetime.fromisoformat(arrival), "departure": datetime.fromisoformat(departure),
                        "station_in": station_in.strip(), "station_out": station_out.strip(),
                        "attractions": [item.strip() for item in spots.replace("，", ",").split(",") if item.strip()],
-                       "hotel_name": hotel.strip() or None, "hotel_locked": lock,
+                       "hotel_name": hotel.strip() or None, "hotel_address": hotel_address.strip() or None, "hotel_locked": lock,
                        "travelers": travelers, "rooms": rooms, "budget_fen": fen(budget), "rail_total_fen": fen(rail),
                        "walk_limit_m": walk_limit or None, "mode": "transit" if transit == "公交" else "walking",
                        "preference": "less_walking" if prefer else "balanced"}

@@ -22,6 +22,7 @@ class TripRequest(BaseModel):
     rooms: int = Field(default=1, ge=1, le=12)
     budget_fen: int = Field(gt=0)
     hotel_name: str | None = None
+    hotel_address: str | None = Field(default=None, description="酒店分店的地址或已确认商圈，与酒店名称分开填写")
     hotel_locked: bool = False
     hotel_total_fen: int | None = Field(default=None, ge=0)
     rail_total_fen: int = Field(default=0, ge=0)
@@ -50,7 +51,7 @@ class TripRequest(BaseModel):
             raise ValueError("预约和临时闭馆须关联已选景点")
         if self.arrival >= self.departure or (self.departure.date() - self.arrival.date()).days > 2:
             raise ValueError("请选择连续 1–3 天，并确保到站早于返程")
-        if (self.hotel_locked or self.hotel_total_fen is not None) and not self.hotel_name:
+        if (self.hotel_locked or self.hotel_total_fen is not None or self.hotel_address) and not self.hotel_name:
             raise ValueError("锁定酒店或填入报价时需要酒店名称")
         if len(set(self.attractions)) != len(self.attractions):
             raise ValueError("请为每个景点只填写一次")
@@ -106,6 +107,12 @@ class Hours(BaseModel):
     closes: time
 
 
+class VenueIdentity(BaseModel):
+    city: str
+    aliases: list[str] = Field(min_length=1)
+    address: str
+
+
 class VisitRule(BaseModel):
     hours: Hours
     closed_weekdays: list[int] = Field(default_factory=list)
@@ -113,6 +120,7 @@ class VisitRule(BaseModel):
     duration_min: int = Field(gt=0)
     admission_fen: int | None = Field(default=None, ge=0)
     reservation: str | None = None
+    venue: VenueIdentity | None = None
     evidence: Evidence
 
     def on(self, day: date) -> Hours | None:

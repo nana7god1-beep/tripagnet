@@ -28,7 +28,8 @@ python demo.py             # 不打开网页，重放两轮工具调用
 python -m pytest -q        # 回归测试，包括 Streamlit 页面交互
 python -m eval.run         # 30 个离线用例，逐题结果写入 .runtime/eval.json
 python -m eval.dialogue    # 12 个多轮任务，18 轮 AgentScope 回放
-python -m eval.load        # 并发合并、冷热缓存与过载实验
+python -m eval.load        # 同一路线合并与过载的最小实验
+python -m eval.multi_city  # 12 城、四类查询、冷热及故障混合压测
 python -m eval.release     # 生成完整的离线验证报告
 ```
 
@@ -36,6 +37,7 @@ python -m eval.release     # 生成完整的离线验证报告
 
 | 环境变量 | 启用功能 |
 |---|---|
+| `AMAP_NETWORK` | 可选，默认 `system`。当前验证机器的系统代理对高德出现 TLS EOF，`direct` 仅让高德适配器直连并保持 TLS 验证。 |
 | `AMAP_KEY` | 侧栏出现“高德在线”，用 Web 服务 Key 查询所选城市的 POI、步行与公交路线和天气预报。测试时填写真实酒店名与未来出行日期。 |
 | `DEEPSEEK_API_KEY` | 使用 DeepSeek 官方 API 开启自然语言输入。 |
 | `DEEPSEEK_MODEL` | 可选，默认 `deepseek-flash`，工具调用使用非思考模式。 |
@@ -53,6 +55,15 @@ export DEEPSEEK_API_KEY='你的 DeepSeek API Key'
 
 在线模式整理了西湖博物馆体系 10 个馆点与上海博物馆东馆的常规规则。使用未收录的景点时会提示缺少已核实规则。临时闭馆、节假日例外和预约余量需要按日期复核。酒店标价使用用户录入的住宿全程总价；改日期、人数、房间数或酒店后会重新询价。
 
+如在本地 `.env` 填写配置，可在项目目录用以下命令启动。
+
+```zsh
+set -a
+source ./.env
+set +a
+.venv/bin/python -m streamlit run app.py
+```
+
 连接真实模型与高德后，可先用 `python -m eval.release --live --quick` 运行小规模在线联调，去掉 `--quick` 运行全部多轮场景。程序会分别记录模型、高德和配对报告的状态。页面的「Agent 执行轨迹」可以下载模型调用、工具状态和行程版本的 JSON。
 
 ### 上下文与并发
@@ -65,7 +76,7 @@ export DEEPSEEK_API_KEY='你的 DeepSeek API Key'
 
 AgentScope 工具回放 **12/12 场景、18/18 轮**通过。离线排程评测 **30/30** 符合标注，包含可行、不可行和需要补查的案例。在 5 个改期用例中，两组均满足验收条件，局部重排和全量重排分别发出 **14 次与 23 次路段查询**。两组均复用首轮的地点、开放规则与有效报价。全量组重算路段，局部组按起终点、出发时间与方式复用适用的路段。
 
-使用 `python -m eval.llm_baseline` 可另跑直接生成与硬约束排程的对照，支持 DeepSeek 或 DashScope 密钥。当前环境已用预录模型走通 SDK，并通过模拟 HTTP 响应验证 DeepSeek 工具调用往返。DeepSeek 已通过一次人工改期试跑；本轮上海与天气接入通过模拟响应和离线样例验证，真实高德响应及模型对照指标可带密钥进一步复核。路段查询次数来自离线样例，真实接口的耗时与费用需另测。
+使用 `python -m eval.llm_baseline` 可另跑直接生成与硬约束排程的对照，支持 DeepSeek 或 DashScope 密钥。当前环境已用预录模型走通 SDK，并通过模拟 HTTP 响应验证 DeepSeek 工具调用往返。DeepSeek 已通过一次人工改期试跑；之后使用真实 DeepSeek 完成 12 个场景、18 轮复测，并用高德验证杭州、上海两城的地点、交通与天气。模型对照指标见验证记录。路段查询次数来自离线样例，真实接口的耗时与费用需另测。
 
 ### 文件入口
 

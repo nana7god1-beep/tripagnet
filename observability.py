@@ -112,7 +112,7 @@ class EventRecorder:
                 step.elapsed_ms = round((perf_counter() - start) * 1000, 2)
                 step.status = str(event.state)
                 fields = _parse_object("".join(output))
-                step.result = {key: fields[key] for key in ("status", "missing", "saved") if key in fields}
+                step.result = {key: fields[key] for key in ("status", "missing", "saved", "invalid_fields") if key in fields}
                 if "error" in fields:
                     step.result["reported_error"] = True
                 if isinstance(fields.get("conflicts"), list):
