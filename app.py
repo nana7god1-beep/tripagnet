@@ -46,8 +46,7 @@ if tag not in st.session_state.tools:
 tools = st.session_state.tools[tag]
 store = PlanStore(Path(os.getenv("TRIP_RUNTIME_DIR", ".runtime")))
 session_id = f"{st.session_state.session_id}-{tag}"
-old = store.latest(session_id)
-conversation = store.conversation(session_id)
+old, conversation = store.snapshot(session_id)
 st.sidebar.caption("路线和住宿为演示数据。" if not online else "路线为高德估算，酒店价格由用户提供。")
 
 
@@ -64,9 +63,9 @@ def apply(plan: Plan | None, state=None, report=None):
     except VersionConflict as exc:
         if report is not None:
             report.commit_status = "stale"
-        conversation = store.conversation(session_id)
+        latest, conversation = store.snapshot(session_id)
         st.warning(str(exc))
-        return store.latest(session_id)
+        return latest
     finally:
         if report is not None:
             store.save_trace(session_id, report)

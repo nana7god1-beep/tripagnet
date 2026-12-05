@@ -74,13 +74,13 @@ def configured_model():
 
 async def run_agent(message: str, tools: TravelTools, previous: Plan | None = None,
                     history: list[str] | None = None, model=None, *, conversation: Conversation | None = None,
-                    report: TurnTrace | None = None, include_recent=True) -> AgentTurn:
+                    report: TurnTrace | None = None, include_recent=True, as_of: date | None = None) -> AgentTurn:
     trace = report if report is not None else TurnTrace()
     trace.base_version = previous.version if previous else None
     started = perf_counter()
     initial_query_count = len(tools.trace)
     try:
-        turn = await _run_agent(message, tools, previous, history, model, conversation, trace, include_recent)
+        turn = await _run_agent(message, tools, previous, history, model, conversation, trace, include_recent, as_of)
     except Exception as exc:
         trace.status = "busy" if isinstance(exc, ProviderBusy) else "error"
         trace.error_type = trace.error_type or type(exc).__name__
@@ -97,7 +97,7 @@ async def run_agent(message: str, tools: TravelTools, previous: Plan | None = No
         trace.queries = tools.trace[initial_query_count:]
 
 
-async def _run_agent(message, tools, previous, history, model, conversation, trace, include_recent):
+async def _run_agent(message, tools, previous, history, model, conversation, trace, include_recent, as_of):
     plan = None
     state = conversation or Conversation()
     attempts = 0
@@ -206,7 +206,7 @@ async def _run_agent(message, tools, previous, history, model, conversation, tra
     context = {
         "当前行程条件": previous.request.model_dump(mode="json") if previous else None,
         "当前城市": tools.city,
-        "当前当地日期": now().date().isoformat(),
+        "当前当地日期": (as_of or now().date()).isoformat(),
         "当前行程版本": previous.version if previous else None,
         **state.model_context(include_recent=include_recent),
         "历史用户输入": (history or [])[-2:],

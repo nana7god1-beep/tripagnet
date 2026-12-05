@@ -15,6 +15,10 @@ jobs:
           cache-dependency-path: requirements.lock
       - run: python -m pip install -r requirements.lock
       - run: python -m pip check
-      - run: python -m pytest -q
-      - run: python -m eval.run
-      - run: python -m eval.dialogue
+      - run: python -m eval.release --output .runtime/ci-checks
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-checks
+          path: .runtime/ci-checks
+          if-no-files-found: ignore
