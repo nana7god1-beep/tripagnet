@@ -1,0 +1,200 @@
+{
+  "杭州西湖博物馆·西博馆区": {
+    "hours": {
+      "opens": "09:00",
+      "last_entry": "16:30",
+      "closes": "17:00"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "杭州南宋官窑博物馆": {
+    "hours": {
+      "opens": "08:30",
+      "last_entry": "16:00",
+      "closes": "16:30"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "肖峰艺术馆": {
+    "hours": {
+      "opens": "09:00",
+      "last_entry": "16:30",
+      "closes": "17:00"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "苏东坡纪念馆": {
+    "hours": {
+      "opens": "08:30",
+      "last_entry": "16:00",
+      "closes": "16:30"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "章太炎纪念馆": {
+    "hours": {
+      "opens": "08:30",
+      "last_entry": "16:00",
+      "closes": "16:30"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "张苍水先生祠": {
+    "hours": {
+      "opens": "08:30",
+      "last_entry": "16:00",
+      "closes": "16:30"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "唐云艺术馆": {
+    "hours": {
+      "opens": "08:30",
+      "last_entry": "16:00",
+      "closes": "16:30"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "于谦祠": {
+    "hours": {
+      "opens": "08:30",
+      "last_entry": "16:00",
+      "closes": "16:30"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "司徒雷登故居": {
+    "hours": {
+      "opens": "08:30",
+      "last_entry": "16:00",
+      "closes": "16:30"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "于谦故居": {
+    "hours": {
+      "opens": "08:30",
+      "last_entry": "16:00",
+      "closes": "16:30"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 60,
+    "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "evidence": {
+      "provider": "杭州西湖博物馆",
+      "status": "official",
+      "reference": "https://www.westlakemuseum.com/",
+      "observed_at": "2026-12-04T00:00:00"
+    }
+  },
+  "上海博物馆东馆": {
+    "hours": {
+      "opens": "10:00",
+      "last_entry": "17:00",
+      "closes": "18:00"
+    },
+    "closed_weekdays": [
+      1
+    ],
+    "duration_min": 90,
+    "reservation": "散客常规参观免预约；部分互动空间预约入场，临时调整与节假日请核对官网",
+    "evidence": {
+      "provider": "上海博物馆",
+      "status": "official",
+      "reference": "https://www.shanghaimuseum.net/mu/frontend/pg/service/visit-east",
+      "observed_at": "2026-12-05T00:00:00"
+    }
+  }
+}

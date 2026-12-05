@@ -1,0 +1,4 @@
+agentscope==2.0.12
+pydantic>=2.10,<3
+streamlit>=1.57,<2
+pytest>=8,<10
