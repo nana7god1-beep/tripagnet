@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 from urllib.request import ProxyHandler, build_opener, urlopen
 from zoneinfo import ZoneInfo
 
-from capacity import ProviderBusy, map_lookup
+from capacity import ProviderBusy, map_lookup, provider_rate
 from cities import CITIES
 from models import Evidence, Place, RouteLeg, StayQuote, TraceEvent, TripRequest, VisitRule, WeatherDay
 
@@ -100,6 +100,17 @@ class TravelTools:
             return rule
         return self._call("get_visit_rules", place.id, reason, fetch)
 
+    def catalogue_rule(self, query):
+        label = place_label(query)
+        for name, rule in self.rules.items():
+            venue = rule.venue
+            if venue and venue.city != self.city:
+                continue
+            aliases = venue.aliases if venue else []
+            if label in {place_label(item) for item in (name, *aliases)}:
+                return name, rule
+        return None
+
     def get_stay_quote(self, hotel: Place, request: TripRequest, reason="确认住宿费用"):
         total = request.hotel_total_fen if request.hotel_name else None
         key = (hotel.id, request.arrival.date(), request.departure.date(), request.travelers, request.rooms, total)
@@ -172,6 +183,8 @@ class AmapTools(TravelTools):
         self.key = key
         self._account = sha256(key.encode()).digest()
         self._lookup = map_lookup if lookup is None else lookup
+        rate = os.getenv("AMAP_QPS")
+        self._rate = provider_rate(self._account, float(rate)) if rate else None
         network = os.getenv("AMAP_NETWORK", "system")
         if network not in {"system", "direct"}:
             raise ValueError("AMAP_NETWORK 只接受 system 或 direct")
@@ -183,8 +196,9 @@ class AmapTools(TravelTools):
         self.cache.clear()
         self._deadline = None
         self._quota_message = None
+        self.http_attempts = 0
 
-    def _request(self, path, *, api_version="v5", **params):
+    def _request(self, path, *, api_version="v5", background=False, **params):
         if self._quota_message:
             raise ToolError("rate_limited", self._quota_message)
         if self._deadline is None:
@@ -194,7 +208,8 @@ class AmapTools(TravelTools):
         key = (self._account, api_version, path, tuple(sorted(params.items())))
         ttl = 90 if path.startswith("direction/") else 600
         try:
-            return self._lookup.get(key, ttl, lambda: self._fetch(path, api_version, **params))
+            return self._lookup.get(key, ttl, lambda: self._fetch(path, api_version, **params),
+                                    deadline=self._deadline, background=background)
         except ProviderBusy as exc:
             raise ToolError("busy", str(exc)) from None
         except ToolError as exc:
@@ -206,9 +221,12 @@ class AmapTools(TravelTools):
         url = f"https://restapi.amap.com/{api_version}/" + path + "?" + urlencode({"key": self.key, **params})
         for attempt in range(2):
             try:
+                if self._rate:
+                    self._rate.acquire(deadline=min(self._deadline, monotonic() + .25))
                 remaining = self._deadline - monotonic()
                 if remaining <= 0:
                     raise ToolError("timeout", "地图查询已达到本轮时间上限")
+                self.http_attempts += 1
                 with self._open(url, timeout=min(remaining, 5)) as response:
                     result = json.load(response)
             except HTTPError as exc:
@@ -239,7 +257,7 @@ class AmapTools(TravelTools):
         raise ToolError("timeout", "高德查询超时")
 
     def _weather(self):
-        response = self._request("weather/weatherInfo", api_version="v3", city=self.config.adcode, extensions="all")
+        response = self._request("weather/weatherInfo", api_version="v3", city=self.config.adcode, extensions="all", background=True)
         days = []
         for forecast in response.get("forecasts") or []:
             reported = forecast.get("reporttime")
@@ -259,15 +277,8 @@ class AmapTools(TravelTools):
         keyword = query.split(" @ ", 1)[0].strip()
         params = {"keywords": keyword or f"{self.city}酒店", "region": self.config.adcode,
                   "city_limit": "true", "page_size": 10}
-        venue, canonical = None, None
-        if kind == "attraction":
-            label = place_label(keyword)
-            for name, rule in self.rules.items():
-                if rule.venue and rule.venue.city == self.city and label in {
-                    place_label(alias) for alias in [name, *rule.venue.aliases]
-                }:
-                    venue, canonical = rule.venue, name
-                    break
+        matched = self.catalogue_rule(keyword) if kind == "attraction" else None
+        canonical, venue = (matched[0], matched[1].venue) if matched else (None, None)
         if venue:
             params["keywords"] = venue.aliases[0]
             names = {place_label(alias) for alias in [canonical, *venue.aliases]}
@@ -283,7 +294,7 @@ class AmapTools(TravelTools):
             if venue and (place_label(name) not in names or place_label(venue.address) not in place_label(address)):
                 continue
             lon, lat = map(float, row["location"].split(","))
-            places[row["id"]] = Place(id=row["id"], name=canonical or name, address=address,
+            places[row["id"]] = Place(id=row["id"], name=canonical if venue else name, address=address,
                                       longitude=lon, latitude=lat, evidence=Evidence(
                                           provider="高德 POI（GCJ-02）", status="queried",
                                           reference=AMAP_POI, observed_at=now()))

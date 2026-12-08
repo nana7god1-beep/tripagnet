@@ -32,6 +32,8 @@ def run_bundle(output, *, live=False, quick=False):
     check("planner", ["eval.run", "--output", str(output / "planner.json")])
     check("load", ["eval.load"])
     check("multi-city-load", ["eval.multi_city", "--output", str(output / "multi-city-load.json")])
+    check("journey-load", ["eval.journey_load", "--output", str(output / "journey-load.json")])
+    check("pilot-dry-run", ["eval.pilot", "dry-run", "--output", str(output / "pilot-dry-run")])
 
     def dialogues(mode, flag, skip, selector):
         paths = [output / f"dialogue-{mode}-{context}.json" for context in ("recent", "draft-only")]
@@ -42,9 +44,13 @@ def run_bundle(output, *, live=False, quick=False):
               skip=skip or ("配对报告未完整生成" if not all(path.exists() for path in paths) else None))
 
     dialogues("replay", [], None, [])
+    check("holdout-replay-compact", ["eval.dialogue", "--suite", "holdout", "--execution", "compact",
+                                    "--repeats", "3", "--output", str(output / "holdout.json")])
+    check("requirements-replay-compact", ["eval.dialogue", "--suite", "requirements", "--execution", "compact",
+                                         "--output", str(output / "requirements.json")])
     if live:
         selector = ["--case", "D01", "--case", "D03"] if quick else []
-        dialogues("live", ["--live"], None if model_provider() else "未配置模型密钥", selector)
+        dialogues("live", ["--live", "--execution", "compact"], None if model_provider() else "未配置模型密钥", selector)
         check("amap", ["eval.online", "--output", str(output / "amap.json")],
               None if os.getenv("AMAP_KEY") else "未配置高德密钥")
 

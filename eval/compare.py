@@ -11,9 +11,14 @@ def _first_failures(rows):
     seen = set()
     for row in rows:
         if row["errors"]:
-            (later if row["case"] in seen else first).append(row)
-            seen.add(row["case"])
+            group = (row.get("trial", 1), row["case"])
+            (later if group in seen else first).append(row)
+            seen.add(group)
     return first, later
+
+
+def _label(report):
+    return f"{report['context']} / {report.get('execution', 'standard')}"
 
 
 def _summary(report):
@@ -23,9 +28,10 @@ def _summary(report):
     latencies = sorted(row["trace"]["elapsed_ms"] for row in rows)
     p95 = latencies[ceil(len(latencies) * .95) - 1] if latencies else 0
     return (
-        f"| {report['context']} | {case_count - len(first)}/{case_count} | "
+        f"| {_label(report)} | {case_count - len({row['case'] for row in first})}/{case_count} | "
         f"{len(rows) - len(first) - len(later)}/{len(rows)} | {len(first)} | {len(later)} | "
-        f"{report['input_tokens']} | {report['output_tokens']} | "
+        f"{report.get('model_calls', '–')} | {report['input_tokens']} | {report['output_tokens']} | "
+        f"{report.get('cache_input_tokens', '–')} | {report.get('calls_per_solved_plan') or '–'} | "
         f"{sum(row['trace']['context_chars'] for row in rows)} | {p95:.1f} |"
     )
 
@@ -35,20 +41,20 @@ def compare(left, right):
         raise ValueError("工作负载或样例数据不同，无法比较")
     if any(left.get(name) != right.get(name) for name in ("mode", "models", "agent_scope")):
         raise ValueError("运行模式、模型或 AgentScope 版本不同，无法比较")
-    if left["context"] == right["context"]:
-        raise ValueError("请选择两种不同的上下文配置")
-    if [(row["case"], row["turn"]) for row in left["rows"]] != [
-        (row["case"], row["turn"]) for row in right["rows"]
+    if _label(left) == _label(right):
+        raise ValueError("请选择两种不同的上下文或执行策略")
+    if [(row.get("trial", 1), row["case"], row["turn"]) for row in left["rows"]] != [
+        (row.get("trial", 1), row["case"], row["turn"]) for row in right["rows"]
     ]:
         raise ValueError("用例或轮次不同，无法配对")
     mode = "真实模型" if left["mode"] == "live" else "模型工具调用回放"
     text = [
-        "# 旅游助手多轮上下文对照",
+        "# 旅游助手多轮执行对照",
         "",
         f"运行模式为{mode}，模型为 {', '.join(left['models']) or '未返回模型标识'}。",
         "",
-        "| 上下文 | 通过场景 | 通过轮次 | 首个失败 | 后续失败 | 输入 token | 输出 token | 上下文字符合计 | 轮次 P95 毫秒 |",
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| 上下文 | 通过场景 | 通过轮次 | 首个失败 | 后续失败 | 模型调用 | 输入 token | 输出 token | 缓存输入 token | 每成功规划轮模型调用 | 上下文字符合计 | 轮次 P95 毫秒 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         _summary(left), _summary(right), "",
         "首个失败按每个场景中首次不符合验收的轮次记录。同场景的后续失败单列，便于复查是否受到早期状态偏差影响。",
         "",
@@ -56,7 +62,7 @@ def compare(left, right):
     if left["mode"] == "replay":
         text.extend(["回放固定了工具调用，用于检验上下文构造和状态兑现。token 为预录适配器值。", ""])
     for report in (left, right):
-        text.extend([f"## {report['context']} 的失败轮次", ""])
+        text.extend([f"## {_label(report)} 的失败轮次", ""])
         first, later = _first_failures(report["rows"])
         if not first:
             text.extend(["所有轮次符合验收。", ""])

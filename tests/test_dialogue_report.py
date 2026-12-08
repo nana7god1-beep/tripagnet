@@ -1,7 +1,10 @@
+from types import SimpleNamespace
+
 import pytest
 
+from context import Conversation
 from eval.compare import compare
-from eval.dialogue import first_divergence
+from eval.dialogue import first_divergence, judge
 
 
 def report(context, failures, fingerprint="frozen-v1"):
@@ -42,3 +45,10 @@ def test_first_divergence_distinguishes_missing_tool_from_planner_conflict():
     assert first_divergence(["status"], [], {}, "completed") == "tool_selection"
     assert first_divergence(["status"], ["build_itinerary"], {}, "completed") == "planner_or_data"
     assert first_divergence(["draft.budget_fen"], ["remember_constraints"], {}, "completed") == "context_or_fields"
+
+
+def test_read_only_evaluation_detects_draft_changes_without_a_new_plan():
+    state = Conversation(draft={"travelers": 2})
+    result = SimpleNamespace(plan=None, conversation=state.remember({"preference": "less_walking"}),
+                             trace=SimpleNamespace(queries=[]))
+    assert judge({"plan": False, "read_only": True}, result, None, state) == ["draft_changed"]

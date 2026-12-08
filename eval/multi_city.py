@@ -69,8 +69,8 @@ def workload(count, seed):
 
 
 class WithoutReuse(SharedLookup):
-    def get(self, key, ttl, fetch):
-        return super().get((uuid4(), key), ttl, fetch)
+    def get(self, key, ttl, fetch, **kwargs):
+        return super().get((uuid4(), key), ttl, fetch, **kwargs)
 
 
 class SimulatedAmap(AmapTools):

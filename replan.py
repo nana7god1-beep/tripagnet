@@ -1,6 +1,6 @@
 from models import Plan, TripRequest, Violation
-from planner import schedule
-from tools import ToolError, TravelTools, place_label
+from planner import catalogue_fallback, schedule
+from tools import ToolError, TravelTools, now, place_label
 
 
 def change_request(request: TripRequest, changes: dict) -> TripRequest:
@@ -46,8 +46,11 @@ def resolve_place(tools, kind, query, address=None):
     raise ToolError("ambiguous_place", f"{query} 有多个候选，请指定地址。{suggestions}")
 
 
-def plan_trip(request: TripRequest, tools: TravelTools, previous: Plan | None = None) -> Plan:
+def plan_trip(request: TripRequest, tools: TravelTools, previous: Plan | None = None, *,
+              reference: Plan | None = None) -> Plan:
     version = previous.version + 1 if previous else 1
+    reference = reference or previous
+    checked_at = now()
     try:
         if request.city != tools.city:
             raise ToolError("city_mismatch", f"请在侧栏切换到{request.city}后重新规划")
@@ -55,10 +58,10 @@ def plan_trip(request: TripRequest, tools: TravelTools, previous: Plan | None = 
         outbound = resolve_place(tools, "station", request.station_out)
         if not request.needs_lodging:
             hotels = [None]
-        elif (previous and previous.hotel and previous.request.hotel_locked
-                and request.hotel_name == previous.request.hotel_name
-                and request.hotel_address == previous.request.hotel_address):
-            hotels = [previous.hotel]
+        elif (reference and reference.hotel and reference.request.hotel_locked
+                and request.hotel_name == reference.request.hotel_name
+                and request.hotel_address == reference.request.hotel_address):
+            hotels = [reference.hotel]
         elif request.hotel_name:
             hotels = [resolve_place(tools, "hotel", request.hotel_name, request.hotel_address)]
         else:
@@ -69,8 +72,15 @@ def plan_trip(request: TripRequest, tools: TravelTools, previous: Plan | None = 
         if len({place.id for place in places}) != len(places):
             raise ToolError("ambiguous_place", "多个景点名称指向同一个地点，请确认馆区")
         rules = {place.id: tools.get_visit_rules(place) for place in places}
-        return schedule(request, hotels, inbound, outbound, places, rules, tools, version, previous)
+        return schedule(request, hotels, inbound, outbound, places, rules, tools, version, reference,
+                        checked_at=checked_at)
     except ToolError as exc:
+        during_outage = exc.code in {"busy", "timeout", "connection", "rate_limited", "tls"}
+        stops, reviews = catalogue_fallback(request, tools, checked_at) if during_outage else ([], [])
+        pending = ["交通耗时、返程余量和总费用待核验"] if stops else ["需补齐地点、开放规则或交通数据"]
+        if reviews:
+            pending.append("核验场馆当日开放状态")
         return Plan(version=version, request=request, status="partial", scenario=tools.scenario,
-                    pending=["需补齐地点、开放规则或交通数据"],
-                    conflicts=[Violation(code=exc.code, object_name="数据工具", observed=str(exc), limit="需确认")])
+                    prechecked_stops=stops, pending=pending, conflicts=[
+                        Violation(code=exc.code, object_name="数据工具", observed=str(exc), limit="需确认"), *reviews,
+                    ])

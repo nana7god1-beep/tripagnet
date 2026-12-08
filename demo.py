@@ -26,14 +26,14 @@ class ReplayModel(DashScopeChatModel):
         return ChatResponse(content=[TextBlock(text="行程已重新核算，请查看安排和校验记录。")], is_last=True)
 
 
-async def replay(tools, previous=None, *, delayed=False, report=None):
+async def replay(tools, previous=None, *, delayed=False, report=None, reference=None):
     if delayed:
         changes = {"arrival": "2026-12-07T16:40"}
         prompt = f"我周一的火车晚点了，16:40 才到{tools.config.station}，保留已订酒店。"
     else:
-        changes = TripRequest.demo(city=tools.city).model_dump(mode="json")
+        changes = TripRequest.demo(city=tools.city).model_dump(mode="json", exclude={"venue_checks"})
         prompt = f"两人周一至周三游{tools.city}，入住已订酒店，想去{tools.config.attraction}。"
-    result = await run_agent(prompt, tools, previous, model=ReplayModel(changes), report=report)
+    result = await run_agent(prompt, tools, previous, model=ReplayModel(changes), report=report, reference=reference)
     if result.plan is None:
         raise RuntimeError("演示未完成行程工具调用")
     return result.plan

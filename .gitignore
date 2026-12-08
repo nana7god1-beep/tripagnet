@@ -3,4 +3,5 @@ __pycache__/
 .pytest_cache/
 .runtime/
 .env
+.DS_Store
 node_modules/

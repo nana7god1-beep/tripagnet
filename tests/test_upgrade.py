@@ -93,7 +93,7 @@ def test_agent_recovers_draft_and_finishes_after_restart(tmp_path):
     assert first.plan is None
     store.commit_turn("session", 0, 0, first.conversation)
     loaded = PlanStore(tmp_path).conversation("session")
-    remainder = TripRequest.demo().model_dump(mode="json")
+    remainder = TripRequest.demo().model_dump(mode="json", exclude={"venue_checks"})
     del remainder["budget_fen"], remainder["travelers"]
     second = asyncio.run(run_agent("时间和景点已确认", tools,
                                    model=ReplayModel(remainder), conversation=loaded))
@@ -150,3 +150,64 @@ def test_weather_uses_city_and_keeps_forecast_date_limit(monkeypatch):
     assert forecast[0].day == date(2026, 12, 6)
     with pytest.raises(ToolError, match="预报范围"):
         tools.get_weather(date(2026, 12, 9), date(2026, 12, 10))
+
+
+def test_rate_budget_is_independent_from_inflight_limit(monkeypatch):
+    from capacity import ProviderBusy, RequestRate
+
+    clock = [100.0]
+    monkeypatch.setattr("capacity.monotonic", lambda: clock[0])
+    monkeypatch.setattr("capacity.sleep", lambda duration: clock.__setitem__(0, clock[0] + duration))
+    rate = RequestRate(5)
+    rate.acquire(deadline=100.1)
+    with pytest.raises(ProviderBusy):
+        rate.acquire(deadline=100.1)
+    rate.acquire(deadline=100.3)
+    assert 100.19 <= clock[0] <= 100.21
+
+
+def test_expired_lookup_budget_does_not_call_upstream():
+    from time import monotonic
+
+    from capacity import ProviderBusy, SharedLookup
+
+    lookup = SharedLookup()
+    with pytest.raises(ProviderBusy):
+        lookup.get("deadline", 30, lambda: pytest.fail("must not call upstream"), deadline=monotonic()-1)
+    assert lookup.stats()["upstream"] == 0
+
+
+def test_background_lookups_cannot_take_all_inflight_slots():
+    from threading import Event
+
+    from capacity import ProviderBusy, SharedLookup
+
+    lookup = SharedLookup(max_inflight=2, background_inflight=1, admit_timeout=.025)
+    entered, release = Event(), Event()
+
+    def slow():
+        entered.set()
+        assert release.wait(1)
+        return "done"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(lambda: lookup.get("background-1", 10, slow, background=True))
+        try:
+            assert entered.wait(1)
+            with pytest.raises(ProviderBusy):
+                lookup.get("background-2", 10, lambda: "failed cap", background=True)
+            assert lookup.get("essential route", 10, lambda: "verified") == "verified"
+        finally:
+            release.set()
+        assert pending.result() == "done"
+    assert lookup.stats()["background_rejected"] == 1
+
+
+def test_structured_hotel_choices_are_bounded_and_expire():
+    from context import Conversation
+
+    choices = [{"name": "湖滨酒店", "address": f"分店{i}"} for i in range(9)]
+    state = Conversation().offer_hotels(choices).committed()
+    loaded = Conversation.model_validate_json(state.model_dump_json())
+    assert len(loaded.model_context(include_candidates=True)["待确认的酒店候选"]) == 5
+    assert "待确认的酒店候选" not in loaded.committed().committed().model_context(include_candidates=True)

@@ -57,6 +57,7 @@ class TraceStep(BaseModel):
     result: dict = Field(default_factory=dict)
     input_tokens: int | None = None
     output_tokens: int | None = None
+    cache_input_tokens: int | None = None
 
 
 class TurnTrace(BaseModel):
@@ -67,6 +68,7 @@ class TurnTrace(BaseModel):
     result_version: int | None = None
     elapsed_ms: float = 0
     context_chars: int = 0
+    provider_http_attempts: int = 0
     steps: list[TraceStep] = Field(default_factory=list)
     queries: list[TraceEvent] = Field(default_factory=list)
     result_codes: list[str] = Field(default_factory=list)
@@ -93,6 +95,7 @@ class EventRecorder:
             step.status = str(event.finished_reason)
             step.input_tokens = event.input_tokens
             step.output_tokens = event.output_tokens
+            step.cache_input_tokens = event.cache_input_tokens
         elif isinstance(event, ToolCallStartEvent):
             step = TraceStep(kind="tool", name=event.tool_call_name)
             self.report.steps.append(step)

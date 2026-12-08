@@ -142,3 +142,48 @@ def test_cancel_booking_uses_the_same_patch_as_other_trip_changes():
     assert result.plan.status == "ready"
     assert result.plan.request.visit_appointments == {}
     assert result.plan.visits[0].day.isoformat() == "2026-12-09"
+
+
+def test_failed_complete_tool_attempt_does_not_poison_retry():
+    from eval.dialogue import DialogueReplay
+
+    request = TripRequest.demo(departure="2026-12-07T22:00", hotel_name=None,
+                               hotel_locked=False, hotel_total_fen=None)
+    valid_fields = request.model_dump(mode="json", exclude={"venue_checks", "hotel_locked"})
+    model = DialogueReplay([
+        ["build_itinerary", {"changes": {**valid_fields, "hotel_locked": True}}],
+        ["build_itinerary", {"changes": valid_fields}],
+    ])
+    turn = asyncio.run(run_agent("杭州当日往返，不住酒店", FixtureTools(), model=model))
+    calls = [step for step in turn.trace.steps if step.kind == "tool"]
+    assert calls[0].result["reported_error"] is True
+    assert turn.plan and turn.plan.status == "ready"
+    assert turn.plan.hotel is None and not turn.conversation.draft
+
+
+def test_compact_reply_finishes_after_validated_plan_with_one_model_call():
+    from eval.dialogue import DialogueReplay
+
+    tools = FixtureTools()
+    previous = plan_trip(TripRequest.demo(), tools)
+    model = DialogueReplay(["build_itinerary", {"changes": {"arrival": "2026-12-07T16:40"}}])
+    turn = asyncio.run(run_agent("周一晚点到16:40", tools, previous, model=model, execution="compact"))
+    assert turn.plan.status == "ready"
+    assert "12月9日" in turn.answer
+    assert len([step for step in turn.trace.steps if step.kind == "model"]) == 1
+    assert any(step.kind == "render" for step in turn.trace.steps)
+
+
+def test_compact_reply_keeps_reasoning_when_user_requests_additional_help():
+    from eval.dialogue import DialogueReplay
+
+    tools = FixtureTools()
+    previous = plan_trip(TripRequest.demo(), tools)
+    model = DialogueReplay(["build_itinerary", {
+        "changes": {"arrival": "2026-12-07T16:40", "continue_reasoning": True},
+    }], answer="行程已调整，接下来解释路线。")
+    turn = asyncio.run(run_agent("晚点到16:40，详细解释如何走", tools, previous,
+                                 model=model, execution="compact"))
+    assert turn.plan.status == "ready"
+    assert turn.answer == "行程已调整，接下来解释路线。"
+    assert len([step for step in turn.trace.steps if step.kind == "model"]) == 2

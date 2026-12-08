@@ -1,6 +1,6 @@
 // Browser-level load check. The local app uses the reviewed offline scenario.
 const { spawn } = require('node:child_process');
-const { mkdtemp, mkdir, rm, writeFile } = require('node:fs/promises');
+const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const { dirname, join, resolve } = require('node:path');
@@ -42,11 +42,16 @@ async function browserJourney(browser, url, index) {
         await original.click();
         await metric(1).waitFor();
         await page.getByText(museum, { exact: false }).first().waitFor();
+        finish('initial_adoption');
+
+        await page.getByRole('button', { name: '确认采用此行程' }).click();
+        await page.getByText('第 1 版已采用', { exact: true }).waitFor();
         finish('replan');
 
         await page.getByRole('button', { name: '模拟晚点至 16:40' }).click();
         await metric(2).waitFor();
         await page.getByText('保留已订酒店', { exact: false }).first().waitFor();
+        await page.getByText('第 1 版已采用，最新条件有变化，出行前待复核。', { exact: true }).waitFor();
         finish('restore');
 
         const trip = new URL(page.url()).searchParams.get('trip');
@@ -56,6 +61,27 @@ async function browserJourney(browser, url, index) {
         await page.getByText('保留已订酒店', { exact: false }).first().waitFor();
         await page.getByText('Agent 执行轨迹', { exact: true }).click();
         await page.getByTestId('stDownloadButton').first().waitFor({ state: 'visible' });
+        finish('replan_adoption');
+
+        await page.getByRole('button', { name: '确认采用此行程' }).click();
+        await page.getByText('第 2 版已采用', { exact: true }).waitFor();
+        finish('export');
+
+        await page.getByText('试用记录', { exact: true }).click();
+        const download = async (label) => {
+            const [file] = await Promise.all([
+                page.waitForEvent('download'), page.getByText(label, { exact: true }).click(),
+            ]);
+            return readFile(await file.path(), 'utf8');
+        };
+        const record = JSON.parse(await download('下载试用记录 JSON'));
+        const report = await download('下载试用记录 Markdown');
+        if (record.city !== city || record.initial_version !== 1 || record.adopted_version !== 2
+                || record.adoptions.map(({ version }) => version).join(',') !== '1,2'
+                || record.versions[1].changes.arrival.after !== '2026-12-07T16:40:00'
+                || !report.includes('模拟列车晚点') || !report.includes('当前采用 · 第 2 版')) {
+            throw new Error('下载记录与页面行程不一致');
+        }
         finish('done');
         return { worker: index, city, trip, stage_ms: stageMs, status: 'passed' };
     } catch (error) {
@@ -124,7 +150,7 @@ async function run() {
             passed: passed.length,
             unique_sessions: new Set(passed.map((row) => row.trip)).size,
             wall_ms: Math.round(performance.now() - start),
-            p95_ms: Object.fromEntries(['page_open', 'initial_plan', 'replan', 'restore'].map(
+            p95_ms: Object.fromEntries(['page_open', 'initial_plan', 'initial_adoption', 'replan', 'restore', 'replan_adoption', 'export'].map(
                 (stage) => [stage, p95(passed.map((item) => item.stage_ms[stage]))])),
             rows: rows.map(({ trip, ...row }) => row),
         };

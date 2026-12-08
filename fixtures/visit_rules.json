@@ -8,8 +8,41 @@
     "closed_weekdays": [
       1
     ],
+    "public_holidays_open": true,
     "duration_min": 60,
     "reservation": "官网参观指南；法定节假日开馆例外及临时调整须按具体日期复核",
+    "standard_admission": {
+      "amount_fen": 0,
+      "evidence": {
+        "provider": "浙江省英文门户 · 西博馆区普通入馆",
+        "status": "official",
+        "reference": "https://www.ezhejiang.gov.cn/2021-06/17/c_633590.htm",
+        "observed_at": "2026-12-06T00:00:00+08:00",
+        "valid_until": "2027-01-06T00:00:00+08:00"
+      }
+    },
+    "reservation_guidance": {
+      "note": "杭州市属国有博物馆政策覆盖非周末、非节假日的散客，凭本人身份证或社保卡入馆。团队、周末、节假日及临展请按馆方当日规则核验。",
+      "evidence": {
+        "provider": "杭州政协网转载杭州日报 · 市属博物馆政策",
+        "status": "official",
+        "reference": "https://www.hzzx.gov.cn/cshz/content/2024-04/02/content_8710138.htm",
+        "observed_at": "2026-12-06T00:00:00+08:00",
+        "valid_until": "2027-01-06T00:00:00+08:00"
+      }
+    },
+    "published_closures": [
+      {
+        "start": "2025-09-25",
+        "end": "2025-09-30",
+        "evidence": {
+          "provider": "杭州西湖博物馆闭馆通知 · 杭州政协网转载",
+          "status": "official",
+          "reference": "https://www.hzzx.gov.cn/cshz/content/2025-09/24/content_9090025.htm",
+          "observed_at": "2026-12-06T00:00:00+08:00"
+        }
+      }
+    ],
     "evidence": {
       "provider": "杭州西湖博物馆",
       "status": "official",

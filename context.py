@@ -16,9 +16,16 @@ class Exchange(BaseModel):
     answer: str
 
 
+class HotelCandidate(BaseModel):
+    name: str
+    address: str
+
+
 class Conversation(BaseModel):
     revision: int = 0
     draft: dict = Field(default_factory=dict)
+    hotel_candidates: list[HotelCandidate] = Field(default_factory=list)
+    hotel_candidates_revision: int = -1
     recent: list[Exchange] = Field(default_factory=list)
 
     def remember(self, fields: dict):
@@ -43,11 +50,21 @@ class Conversation(BaseModel):
         exchange = Exchange(question=question[:600], answer=answer[:600])
         return self.model_copy(update={"recent": [*self.recent[-3:], exchange]})
 
+    def offer_hotels(self, candidates):
+        return self.model_copy(update={
+            "hotel_candidates": [HotelCandidate.model_validate(row) for row in candidates[:5]],
+            "hotel_candidates_revision": self.revision,
+        })
+
     def committed(self):
         return self.model_copy(update={"revision": self.revision + 1})
 
-    def model_context(self, include_recent=True):
-        return {
+    def model_context(self, include_recent=True, include_candidates=False):
+        context = {
             "已收集的待确认条件": self.draft,
             "最近问答": [exchange.model_dump() for exchange in self.recent[-4:]] if include_recent else [],
         }
+        if (include_candidates and self.hotel_candidates
+                and self.hotel_candidates_revision >= self.revision - 2):
+            context["待确认的酒店候选"] = [item.model_dump() for item in self.hotel_candidates]
+        return context

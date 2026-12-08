@@ -1,9 +1,11 @@
+from dataclasses import replace
 from datetime import datetime, time, timedelta
 from itertools import permutations, product
 
-from models import Plan, Violation, Visit
+from models import Plan, PrecheckedStop, Violation, Visit
 from tools import ToolError
 from validator import check_totals, check_visit
+from visit_calendar import DATE_REVIEW_CODES, VenueDay, venue_day
 
 
 def collect(problems, new):
@@ -11,7 +13,23 @@ def collect(problems, new):
         problems.append(new)
 
 
-def _candidate(request, hotel, quote, start_station, end_station, rules, assignment, names, tools, version):
+def visit_details(request, name, rule, day, checked_at, *, online):
+    checked = day.check
+    price, source = rule.admission_fen, None
+    if checked and checked.admission_fen is not None:
+        price, source = checked.admission_fen, day.evidence
+    elif online and rule.standard_admission and not rule.standard_admission.evidence.expired_at(checked_at):
+        price, source = rule.standard_admission.amount_fen, rule.standard_admission.evidence
+    pending = ["门票费用"] if price is None else []
+    if checked and checked.reservation == "required" and name not in request.visit_appointments:
+        pending.append("需确认预约入场时刻")
+    elif online and rule.reservation and not (checked and checked.reservation):
+        pending.append("开放例外及预约状态")
+    return price, pending, source
+
+
+def _candidate(request, hotel, quote, start_station, end_station, rules, calendars, assignment, names, tools, version,
+               checked_at):
     plan = Plan(version=version, request=request, hotel=hotel, quote=quote, scenario=tools.scenario, status="ready")
     eps = timedelta(minutes=request.return_buffer_min)
     station_deadline = request.departure - eps
@@ -40,19 +58,16 @@ def _candidate(request, hotel, quote, start_station, end_station, rules, assignm
             if assigned != day:
                 continue
             rule = rules[place.id]
+            resolved = calendars[place.id][day]
             label = names[place.id]
             slot = request.visit_appointments.get(label)
-            if day in request.closures.get(label, []):
-                return [Violation(code="temporary_closure", object_name=place.name, observed=str(day), limit="用户确认临时关闭")]
-            if rule.on(day) is None:
-                return [Violation(code="closed", object_name=place.name, observed=str(day), limit="闭馆日")]
             cursor = add_route(origin, place, cursor, "衔接景点")
             if cursor.date() != day:
                 return [Violation(code="day_end", object_name=place.name, observed=str(cursor), limit=str(day))]
             if slot and cursor > slot:
                 return [Violation(code="appointment", object_name=place.name,
                                   observed=str(cursor), limit=f"预约入场 {slot:%m-%d %H:%M}")]
-            check = check_visit(place, rule, slot or cursor)
+            check = check_visit(place.name, resolved.hours, rule.duration_min, slot or cursor)
             if isinstance(check, Violation):
                 return [check]
             start, cursor = check
@@ -60,7 +75,8 @@ def _candidate(request, hotel, quote, start_station, end_station, rules, assignm
                 return [Violation(code="appointment", object_name=place.name,
                                   observed=str(start), limit=f"预约入场 {slot:%m-%d %H:%M}")]
             origin = place
-            plan.visits.append(Visit(place=place, day=day, start=start, end=cursor, rule=rule))
+            plan.visits.append(Visit(place=place, day=day, start=start, end=cursor, rule=rule,
+                                     day_evidence=resolved.evidence, calendar_evidence=resolved.calendar_evidence))
         if day == request.departure.date():
             if hotel is not None and origin.id != hotel.id:
                 cursor = add_route(origin, hotel, cursor, "返程前返回酒店取行李")
@@ -87,11 +103,13 @@ def _candidate(request, hotel, quote, start_station, end_station, rules, assignm
         else:
             plan.known_fen += quote.total_fen
     for visit in plan.visits:
-        plan.known_fen += request.travelers * (visit.rule.admission_fen or 0)
-        if visit.rule.admission_fen is None:
-            plan.pending.append(f"{visit.place.name} 门票费用")
-        if tools.scenario == "online" and visit.rule.reservation:
-            plan.pending.append(f"{visit.place.name} 开放例外及预约状态")
+        day = calendars[visit.place.id][visit.day]
+        price, pending, source = visit_details(request, names[visit.place.id], visit.rule, day, checked_at,
+                                               online=tools.scenario == "online")
+        visit.admission_fen = price
+        visit.admission_evidence = source
+        plan.known_fen += request.travelers * (price or 0)
+        plan.pending.extend(f"{visit.place.name} {item}" for item in pending)
     for leg in plan.legs:
         plan.known_fen += request.travelers * (leg.fare_fen or 0)
     if any(leg.fare_fen is None for leg in plan.legs):
@@ -103,6 +121,53 @@ def _candidate(request, hotel, quote, start_station, end_station, rules, assignm
     return check_totals(plan) or plan
 
 
+def calendar_entries(request, name, canonical, rule, checked_at, *, online):
+    appointment = request.visit_appointments.get(name)
+    if appointment and appointment.date() not in request.dates:
+        day = appointment.date()
+        problem = Violation(code="appointment", object_name=name, observed=str(appointment), limit="预约日期需在行程期间")
+        return {day: VenueDay(problem=problem)}
+    entries = {}
+    for day in ([appointment.date()] if appointment else request.dates):
+        resolved = venue_day(request, name, canonical, rule, day, checked_at, online=online)
+        entries[day] = resolved
+        if resolved.hours is not None:
+            earliest = datetime.combine(day, resolved.hours.opens)
+            result = check_visit(name, resolved.hours, rule.duration_min, appointment or earliest)
+            if isinstance(result, Violation):
+                entries[day] = replace(resolved, problem=result)
+            elif appointment and result[0] != appointment:
+                problem = Violation(code="appointment", object_name=name, observed=str(appointment),
+                                    limit=f"{resolved.hours.opens:%H:%M} 后才可入场")
+                entries[day] = replace(resolved, problem=problem)
+    return entries
+
+
+def prechecked_stop(request, name, rule, entries):
+    days = [day for day, entry in entries.items() if entry.problem is None]
+    if not days:
+        return None
+    return PrecheckedStop(name=name, allowed_days=days, appointment=request.visit_appointments.get(name),
+                          evidence=rule.evidence)
+
+
+def catalogue_fallback(request, tools, checked_at):
+    stops = []
+    reviews = []
+    for name in request.attractions:
+        matched = tools.catalogue_rule(name)
+        if not matched or not matched[1].venue:
+            continue
+        canonical, rule = matched
+        entries = calendar_entries(request, name, canonical, rule, checked_at, online=tools.scenario == "online")
+        stop = prechecked_stop(request, name, rule, entries)
+        if stop:
+            stops.append(stop)
+        reviews.extend(entry.problem for entry in entries.values()
+                       if entry.problem and entry.problem.code in DATE_REVIEW_CODES)
+    return stops, reviews
+
+
 def _score(plan):
     travel_time = sum(leg.duration_min for leg in plan.legs)
     walking = sum(leg.walking_m if leg.walking_m is not None else 10_000 for leg in plan.legs)
@@ -111,30 +176,48 @@ def _score(plan):
     return (plan.status != "ready", travel_time, walking, plan.known_fen)
 
 
-def schedule(request, hotels, start_station, end_station, places, rules, tools, version, previous=None):
+def schedule(request, hotels, start_station, end_station, places, rules, tools, version, previous=None, *, checked_at):
     problems = []
     best = None
     attempted = 0
     old_days = {visit.place.id: visit.day for visit in previous.visits} if previous else {}
     names = {place.id: name for place, name in zip(places, request.attractions)}
-    choices = []
-    for name in request.attractions:
-        slot = request.visit_appointments.get(name)
-        if slot and slot.date() not in request.dates:
-            return Plan(version=version, request=request, scenario=tools.scenario, status="infeasible",
-                        conflicts=[Violation(code="appointment", object_name=name,
-                                             observed=str(slot), limit="预约日期需在行程期间")])
-        choices.append([slot.date()] if slot else request.dates)
-    assignments = list(product(*choices))
-    if old_days:
-        assignments.sort(key=lambda days: sum(old_days.get(place.id, day) != day
-                                              for place, day in zip(places, days)))
+    online = tools.scenario == "online"
+    calendars = {place.id: calendar_entries(request, names[place.id], place.name, rules[place.id], checked_at,
+                                            online=online)
+                 for place in places}
+    blocked = [[entry.problem for entry in entries.values()] for entries in calendars.values()
+               if all(entry.problem for entry in entries.values())]
+    hard_blocks = [issue for issues in blocked if all(issue.code not in DATE_REVIEW_CODES for issue in issues)
+                   for issue in issues]
+    if hard_blocks:
+        return Plan(version=version, request=request, scenario=tools.scenario, status="infeasible",
+                    conflicts=hard_blocks)
+    assignments = list(product(*(calendars[place.id] for place in places)))
+    if request.venue_checks:
+        missing = {(place.id, day): len(visit_details(request, names[place.id], rules[place.id], entry, checked_at,
+                                                     online=online)[1])
+                   for place in places for day, entry in calendars[place.id].items()}
+
+        def assignment_key(days):
+            return (sum(missing[place.id, day] for place, day in zip(places, days)),
+                    sum(old_days.get(place.id, day) != day for place, day in zip(places, days)))
+
+        assignments.sort(key=assignment_key)
+    elif old_days:
+        assignments.sort(key=lambda days: sum(old_days.get(place.id, day) != day for place, day in zip(places, days)))
     route_failure = False
     exhausted = False
     for hotel in hotels:
         quote = tools.get_stay_quote(hotel, request) if hotel is not None else None
         for days in assignments:
             place_days = tuple(zip(places, days))
+            closed = [calendars[place.id][day].problem for place, day in place_days
+                      if calendars[place.id][day].problem]
+            if closed:
+                for issue in closed:
+                    collect(problems, issue)
+                continue
             for order in permutations(place_days):
                 if any(a[1] > b[1] for a, b in zip(order, order[1:])):
                     continue
@@ -146,7 +229,8 @@ def schedule(request, hotels, start_station, end_station, places, rules, tools, 
                     exhausted = True
                     break
                 try:
-                    candidate = _candidate(request, hotel, quote, start_station, end_station, rules, order, names, tools, version)
+                    candidate = _candidate(request, hotel, quote, start_station, end_station,
+                                           rules, calendars, order, names, tools, version, checked_at)
                 except ToolError as exc:
                     route_failure = True
                     collect(problems, Violation(code=exc.code, object_name="交通", observed=str(exc), limit="需可用路线"))
@@ -166,6 +250,12 @@ def schedule(request, hotels, start_station, end_station, places, rules, tools, 
     if best:
         best.conflicts = problems
         return best
-    return Plan(version=version, request=request, scenario=tools.scenario, conflicts=problems,
-                status="partial" if route_failure or exhausted else "infeasible",
-                pending=["需补查交通或缩小候选范围"] if route_failure or exhausted else [])
+    calendar_pending = any(issue.code in DATE_REVIEW_CODES for issue in problems)
+    if route_failure or exhausted or calendar_pending:
+        stops = [prechecked_stop(request, names[place.id], rules[place.id], calendars[place.id]) for place in places]
+        pending = ["核验场馆当日开放状态"] if calendar_pending else []
+        if route_failure or exhausted:
+            pending.append("交通耗时、返程余量和总费用待核验")
+        return Plan(version=version, request=request, scenario=tools.scenario, status="partial",
+                    conflicts=problems, prechecked_stops=[stop for stop in stops if stop], pending=pending)
+    return Plan(version=version, request=request, scenario=tools.scenario, status="infeasible", conflicts=problems)

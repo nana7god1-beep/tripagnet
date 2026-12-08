@@ -3,17 +3,14 @@ from datetime import datetime, timedelta
 from models import Plan, Violation
 
 
-def check_visit(place, rule, arrival):
-    hours = rule.on(arrival.date())
-    if hours is None:
-        return Violation(code="closed", object_name=place.name, observed=str(arrival.date()), limit="闭馆日")
+def check_visit(place_name, hours, duration_min, arrival):
     start = max(arrival, datetime.combine(arrival.date(), hours.opens))
-    end = start + timedelta(minutes=rule.duration_min)
+    end = start + timedelta(minutes=duration_min)
     if start.time() > hours.last_entry:
-        return Violation(code="last_entry", object_name=place.name, observed=start.strftime("%m-%d %H:%M"),
+        return Violation(code="last_entry", object_name=place_name, observed=start.strftime("%m-%d %H:%M"),
                          limit=f"{hours.last_entry:%H:%M} 停止入场")
     if end > datetime.combine(arrival.date(), hours.closes):
-        return Violation(code="closing", object_name=place.name, observed=end.strftime("%m-%d %H:%M"),
+        return Violation(code="closing", object_name=place_name, observed=end.strftime("%m-%d %H:%M"),
                          limit=f"{hours.closes:%H:%M} 闭馆")
     return start, end
 

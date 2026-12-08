@@ -141,3 +141,29 @@ def test_confirmed_hotel_address_resolves_branch_and_invalidates_old_quote():
     changed = plan_trip(updated, tools, plan)
     assert changed.hotel.id == "station"
     assert "住宿报价" in changed.pending
+
+
+def test_map_overload_preserves_open_days_without_inventing_route_or_arrival(monkeypatch):
+    from datetime import date
+
+    tools = FixtureTools()
+
+    def busy(*args):
+        raise ToolError("busy", "模拟上游拥堵")
+
+    monkeypatch.setattr(tools, "_route", busy)
+    result = plan_trip(TripRequest.demo(), tools)
+    assert result.status == "partial"
+    assert not result.visits and not result.legs
+    assert result.prechecked_stops[0].allowed_days == [date(2026, 12, 7), date(2026, 12, 9)]
+    assert result.prechecked_stops[0].evidence.status == "official"
+    assert any("返程" in note for note in result.pending)
+
+
+def test_known_closure_is_detected_before_any_transport_provider_call():
+    request = TripRequest.demo(visit_appointments={"杭州西湖博物馆·西博馆区": "2026-12-08T14:00"})
+    tools = FixtureTools()
+    result = plan_trip(request, tools)
+    assert result.status == "infeasible"
+    assert {issue.code for issue in result.conflicts} == {"closed"}
+    assert not any(event.tool == "get_route" for event in tools.trace)
